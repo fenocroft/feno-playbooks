@@ -1,0 +1,83 @@
++++
+[blueprint]
+slug = "sentry-regression-watch"
+name = "Sentry & GlitchTip Regression Watch"
+version = "0.1.0"
+category = "triage"
+description = "Correlate new or regressed production Sentry exceptions with recent git commits and alert ChatOps."
+required_plugins = ["sentry"]
+recommended_skills = ["crash-root-cause"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.sentry_project]
+type = "identifier"
+required = true
+example = "fenocroft-api"
+description = "Sentry or GlitchTip project slug."
+
+[blueprint.vars.target_env]
+type = "string"
+default = "production"
+description = "Target deployment environment filter."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "slack:C06INCIDENTS"
+description = "ChatOps channel receiving root-cause incident cards."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Sentry Regression Watch ([[ sentry_project ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "sentry"
+event = "issue.regression"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "sentry"
+event = "issue.new"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.project", op = "eq", value = "[[ sentry_project ]]" },
+  { path = "data.environment", op = "eq", value = "[[ target_env ]]" }
+]
+
+[execution]
+partition_key = "sentry:{{ event.data.issue_id }}"
+debounce_ms = 30000
+max_batch_wait_ms = 180000
+concurrency = "forbid"
+max_steps = 12
+preload_skills = ["crash-root-cause"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "search.*",
+  "git.history",
+  "shell.exec",
+  "skills.read_reference",
+  "mcp.sentry.get_latest_event",
+  "mcp.sentry.list_issue_hashes_or_events",
+  "mcp.sentry.post_issue_note"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Investigate Sentry issue `{{ event.data.issue_id }}` in project `[[ sentry_project ]]` (`[[ target_env ]]`).
+
+1. Call `mcp.sentry.get_latest_event` to pull the stack trace, release tag, and breadcrumbs.
+2. Run `/run/feno/skills/crash-root-cause/scripts/blame-frames.sh --since "30 days ago"` on the top `in_app` frames inside `feno-croft`.
+3. Produce a concise Root Cause Card (Trigger Input, Violated Invariant, Culprit Commit, Proposed Fix + Regression Test) for `[[ notify_channel ]]` and queue an approval-gated `mcp.sentry.post_issue_note`.
+
+{{ untrusted_events_xml }}

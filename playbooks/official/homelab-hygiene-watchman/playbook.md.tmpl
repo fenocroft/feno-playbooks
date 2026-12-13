@@ -1,0 +1,70 @@
++++
+[blueprint]
+slug = "homelab-hygiene-watchman"
+name = "Homelab Hygiene & Disk Pressure Watchman"
+version = "0.1.0"
+category = "ops"
+description = "Monitor disk low-space alerts and daily host PSI pressure, failed systemd units, and unhealthy containers."
+required_plugins = ["systemd", "containers"]
+recommended_skills = []
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.mountpoint]
+type = "string"
+default = "/"
+description = "Primary mountpoint to check for low disk space."
+
+[blueprint.vars.low_disk_threshold_pct]
+type = "integer"
+default = 85
+description = "Disk usage percentage threshold triggering cleanup recommendations."
+
+[blueprint.vars.quiet_when_healthy]
+type = "boolean"
+default = true
+description = "Keep output concise when all host checks are nominal."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "ntfy:homelab-ops"
+description = "Notification channel receiving host health reports."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Homelab Hygiene Watchman ([[ mountpoint ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "systemd"
+event = "disk.low_space"
+
+[[triggers]]
+kind = "interval"
+every_ms = 86400000
+jitter_ms = 600000
+
+[execution]
+concurrency = "forbid"
+max_steps = 10
+
+[policy_override]
+allow_only = [
+  "mcp.systemd.host_pressure",
+  "mcp.systemd.list_units",
+  "mcp.containers.list_containers"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Run homelab hygiene inspection for mountpoint `[[ mountpoint ]]` (disk threshold `[[ low_disk_threshold_pct ]]%`, quiet_when_healthy=`[[ quiet_when_healthy ]]`) at `{{ now_iso }}`.
+
+1. Query `mcp.systemd.host_pressure`, `mcp.systemd.list_units(state_filter: "failed")`, and `mcp.containers.list_containers(all: true)`.
+2. If all metrics are nominal (disk < `[[ low_disk_threshold_pct ]]%`, 0 failed units, 0 unhealthy/crashed containers), emit a 1-line nominal status.
+3. Whenever pressure, disk usage, or service/container faults exceed thresholds, post concrete operator remediation steps to `[[ notify_channel ]]`.
+
+{{ untrusted_events_xml }}

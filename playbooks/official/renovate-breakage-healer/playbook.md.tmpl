@@ -1,0 +1,94 @@
++++
+[blueprint]
+slug = "renovate-breakage-healer"
+name = "Renovate & Dependabot Breakage Healer"
+version = "0.1.0"
+category = "quality"
+description = "Repair breaking SemVer dependency upgrades on Renovate/Dependabot PR branches without downgrading target packages."
+required_plugins = ["[[ forge_plugin ]]"]
+recommended_skills = ["dep-upgrade-surgeon"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.forge_plugin]
+type = "enum"
+values = ["github", "forgejo", "gitlab"]
+default = "github"
+description = "Git forge MCP plugin emitting CI completion events."
+
+[blueprint.vars.repository]
+type = "repo_slug"
+required = true
+example = "fenocroft/feno-agent"
+description = "Target owner/repo slug."
+
+[blueprint.vars.bot_branch_regex]
+type = "string"
+default = "^(renovate|dependabot)/.*"
+description = "Regex matching dependency-bot PR branches."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+default = ""
+example = "discord:123456789012345678"
+description = "Optional ChatOps channel for upgrade repair summaries."
+
+[blueprint.computed.ci_event_name]
+from = "forge_plugin"
+map = { github = "workflow_run.completed", forgejo = "action_run.completed", gitlab = "pipeline.completed" }
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Dependency Breakage Healer ([[ repository ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "mutating"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "[[ forge_plugin ]]"
+event = "[[ ci_event_name ]]"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.repo", op = "eq", value = "[[ repository ]]" },
+  { path = "data.conclusion", op = "eq", value = "failure" },
+  { path = "data.branch", op = "matches", value = "[[ bot_branch_regex ]]" }
+]
+
+[execution]
+partition_key = "dep:{{ event.data.branch }}"
+debounce_ms = 60000
+max_batch_wait_ms = 180000
+concurrency = "forbid"
+max_steps = 20
+preload_skills = ["dep-upgrade-surgeon"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "fs.apply_patch",
+  "search.*",
+  "git.status",
+  "git.diff",
+  "git.history",
+  "git.commit",
+  "git.remote.push_branch",
+  "shell.exec",
+  "skills.read_reference",
+  "mcp.[[ forge_plugin ]].get_ci_logs",
+  "mcp.[[ forge_plugin ]].post_comment"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Dependency upgrade branch `{{ event.data.branch }}` failed CI in `[[ repository ]]`.
+
+1. Run `/run/feno/skills/dep-upgrade-surgeon/scripts/lockfile-diff.sh` inside `feno-croft` to summarize major/minor version jumps and duplicate transitive packages.
+2. Fetch failing logs via `mcp.[[ forge_plugin ]].get_ci_logs(failed_only: true)` and run a single workspace check to collect all breaking call sites.
+3. Adapt call sites and feature flags to the upgraded upstream API without downgrading the target dependency.
+4. Verify the full test suite passes, commit the fix, and request approval for `git.remote.push_branch` and a concise PR summary via `mcp.[[ forge_plugin ]].post_comment`.
+
+{{ untrusted_events_xml }}

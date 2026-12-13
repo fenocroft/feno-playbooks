@@ -1,0 +1,26 @@
+name: Validate routine blueprints
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout feno-agent for feno-protocol validation
+        run: |
+          git clone --config protocol.version=2 --depth 1 --branch main \
+            https://github.com/fenocroft/feno-agent.git ../feno-agent
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --workspace
+      - run: cargo run --locked -p playbooks-builder -- validate
+      - name: Verify deterministic archives and index
+        run: |
+          PLAYBOOKS_GENERATED_AT=2026-12-12T00:00:00Z cargo run --locked -p playbooks-builder -- build
+          cp -r dist "$RUNNER_TEMP/dist-first"
+          rm -rf dist
+          PLAYBOOKS_GENERATED_AT=2026-12-12T00:00:00Z cargo run --locked -p playbooks-builder -- build
+          diff -qr "$RUNNER_TEMP/dist-first" dist

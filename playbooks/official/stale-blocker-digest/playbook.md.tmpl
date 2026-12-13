@@ -1,0 +1,71 @@
++++
+[blueprint]
+slug = "stale-blocker-digest"
+name = "Weekday Stale Blocker & PR Digest"
+version = "0.1.0"
+category = "triage"
+description = "Send a weekday morning digest of stale high-priority issues and non-draft PRs, deduplicated via routine cursor."
+required_plugins = ["[[ tracker_plugin ]]"]
+recommended_skills = []
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.tracker_plugin]
+type = "enum"
+values = ["github", "forgejo", "jira", "linear"]
+default = "github"
+description = "Issue/PR tracker MCP plugin."
+
+[blueprint.vars.project_or_repo]
+type = "string"
+required = true
+example = "fenocroft/feno-agent"
+description = "Target repository slug or project key."
+
+[blueprint.vars.stale_hours]
+type = "integer"
+default = 72
+description = "Inactivity threshold in hours before flagging as stale."
+
+[blueprint.vars.timezone]
+type = "timezone"
+default = "America/New_York"
+description = "IANA timezone for weekday 08:30 schedule."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "slack:C06ENGDAILY"
+description = "ChatOps channel receiving the weekday digest."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Stale Blocker Digest ([[ project_or_repo ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "cron"
+expr = "30 8 * * MON-FRI"
+tz = "[[ timezone ]]"
+misfire = { policy = "fire_once_within", window_ms = 14400000 }
+
+[execution]
+concurrency = "forbid"
+max_steps = 10
+
+[policy_override]
+allow_only = [
+  "routines.set_cursor",
+  "mcp.[[ tracker_plugin ]].search_issues",
+  "mcp.[[ tracker_plugin ]].get_issue"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Generate the weekday stale blocker digest for `[[ project_or_repo ]]` at `{{ now_iso }}` (previous cursor: `{{ routine.cursor }}`).
+
+1. Query open high-priority issues and non-draft pull requests idle longer than `[[ stale_hours ]]` hours via `mcp.[[ tracker_plugin ]].search_issues`.
+2. Compare against `{{ routine.cursor }}` so unchanged low-priority items are not nagged repeatedly.
+3. Checkpoint the newly reported IDs and timestamps with `routines.set_cursor`, and output a concise bulleted digest for `[[ notify_channel ]]`.

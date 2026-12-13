@@ -1,0 +1,79 @@
++++
+[blueprint]
+slug = "main-perf-guard"
+name = "Main Branch Performance Regression Guard"
+version = "0.1.0"
+category = "quality"
+description = "Benchmark main branch updates against the cursor baseline and alert if median latency regresses above noise."
+required_plugins = []
+recommended_skills = ["perf-regression-bench"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.bench_command]
+type = "string"
+required = true
+example = "cargo bench --bench core -- --quick"
+description = "Benchmark command timed via ab-bench.sh."
+
+[blueprint.vars.runs]
+type = "integer"
+default = 10
+description = "Number of timed benchmark iterations."
+
+[blueprint.vars.regression_pct_threshold]
+type = "integer"
+default = 8
+description = "Minimum percentage median latency increase to flag as a regression."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "slack:C06PERF"
+description = "ChatOps channel alerted on verified latency regressions."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Main Branch Perf Guard"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "built_in_event"
+source = "git_poll"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.ref", op = "eq", value = "refs/heads/main" }
+]
+
+[execution]
+debounce_ms = 60000
+max_batch_wait_ms = 180000
+concurrency = "queue"
+max_steps = 14
+preload_skills = ["perf-regression-bench"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "search.*",
+  "git.history",
+  "git.diff",
+  "shell.exec",
+  "skills.read_reference",
+  "routines.set_cursor"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Evaluate `refs/heads/main` performance against cursor baseline `{{ routine.cursor }}`.
+
+1. Run `/run/feno/skills/perf-regression-bench/scripts/ab-bench.sh --warmup 2 --runs [[ runs ]] --cmd "[[ bench_command ]]"` inside `feno-croft`.
+2. Compare median and MAD against `{{ routine.cursor }}`.
+3. If median latency regressed by more than `[[ regression_pct_threshold ]]%` AND exceeds `2 * MAD`, inspect commits since the baseline SHA to identify the responsible change and alert `[[ notify_channel ]]`.
+4. Update `routines.set_cursor` with the latest `HEAD` SHA and measured median/MAD metrics.
+
+{{ untrusted_events_xml }}

@@ -1,0 +1,71 @@
++++
+[blueprint]
+slug = "nightly-flake-sweep"
+name = "Nightly Flaky Test Stress Sweep"
+version = "0.1.0"
+category = "quality"
+description = "Stress-run recently modified test suites nightly under load, advancing cursor on green or diagnosing flakes."
+required_plugins = []
+recommended_skills = ["flaky-test-hunter"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.test_command]
+type = "string"
+required = true
+example = "cargo test --workspace"
+description = "Test command executed under repeat stress."
+
+[blueprint.vars.stress_runs]
+type = "integer"
+default = 25
+description = "Number of stress iterations per nightly sweep."
+
+[blueprint.vars.timezone]
+type = "timezone"
+default = "UTC"
+description = "IANA timezone for nightly 02:00 schedule."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "discord:123456789012345678"
+description = "ChatOps channel alerted when a flake reproduces."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Nightly Flake Sweep"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "cron"
+expr = "0 2 * * *"
+tz = "[[ timezone ]]"
+misfire = { policy = "skip" }
+
+[execution]
+concurrency = "forbid"
+max_steps = 15
+preload_skills = ["flaky-test-hunter"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "search.*",
+  "git.history",
+  "shell.exec",
+  "skills.read_reference",
+  "routines.set_cursor"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Run the nightly flaky-test sweep at `{{ now_iso }}` (last verified cursor: `{{ routine.cursor }}`).
+
+1. Inspect test files changed since `{{ routine.cursor }}` (or run the full target command if no cursor exists yet).
+2. Stress-execute via `/run/feno/skills/flaky-test-hunter/scripts/repeat-stress.sh --runs [[ stress_runs ]] --parallel-load 2 -- [[ test_command ]]`.
+3. If all `[[ stress_runs ]]` runs pass, advance `routines.set_cursor` to `HEAD` SHA and exit concisely.
+4. If a flake reproduces, read the captured `first-failure.log`, classify the race root cause, and emit a concrete alert for `[[ notify_channel ]]`.

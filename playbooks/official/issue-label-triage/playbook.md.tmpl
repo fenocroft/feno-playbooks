@@ -1,0 +1,90 @@
++++
+[blueprint]
+slug = "issue-label-triage"
+name = "On-Demand Issue Label Triage"
+version = "0.1.0"
+category = "triage"
+description = "Investigate labeled issues in the codebase and post a structured engineering triage note with probable symbols and complexity."
+required_plugins = ["[[ tracker_plugin ]]"]
+recommended_skills = []
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.tracker_plugin]
+type = "enum"
+values = ["github", "forgejo", "jira", "linear"]
+default = "github"
+description = "Issue tracker MCP plugin."
+
+[blueprint.vars.project_or_repo]
+type = "string"
+required = true
+example = "fenocroft/feno-agent"
+description = "Target repository slug (owner/repo) or Jira/Linear project key."
+
+[blueprint.vars.trigger_label]
+type = "string"
+default = "feno-triage"
+description = "Label name that triggers automated engineering triage."
+
+[blueprint.vars.jira_internal_comment]
+type = "boolean"
+default = true
+description = "Post internal-only comments when tracker_plugin is jira."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+default = ""
+example = "slack:C06TRIAGE"
+description = "Optional ChatOps channel for triage summaries."
+
+[blueprint.computed.issue_event_name]
+from = "tracker_plugin"
+map = { github = "issue.labeled", forgejo = "issue.updated", jira = "issue.updated", linear = "issue.assigned" }
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Issue Label Triage ([[ project_or_repo ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "[[ tracker_plugin ]]"
+event = "[[ issue_event_name ]]"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.label", op = "eq", value = "[[ trigger_label ]]" }
+]
+
+[execution]
+partition_key = "issue:{{ event.data.key_or_number }}"
+debounce_ms = 20000
+max_batch_wait_ms = 120000
+concurrency = "cancel_previous"
+max_steps = 12
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "search.*",
+  "git.history",
+  "mcp.[[ tracker_plugin ]].get_issue",
+  "mcp.[[ tracker_plugin ]].search_issues",
+  "mcp.[[ tracker_plugin ]].post_comment"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Triage issue `{{ event.data.key_or_number }}` in `[[ project_or_repo ]]` tagged with `[[ trigger_label ]]`.
+
+1. Call `mcp.[[ tracker_plugin ]].get_issue` to read the full issue body and existing comments.
+2. Search the repository for the reproduction path, probable culprit files/symbols (`file:line`), and related invariants.
+3. Estimate blast radius and fix complexity (`S` / `M` / `L`) with a concrete implementation plan.
+4. Post a structured triage comment via `mcp.[[ tracker_plugin ]].post_comment` (if `tracker_plugin` is `jira` and `jira_internal_comment` is `[[ jira_internal_comment ]]`, set `internal_only: true`).
+
+{{ untrusted_events_xml }}

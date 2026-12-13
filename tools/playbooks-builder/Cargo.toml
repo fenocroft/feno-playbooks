@@ -1,0 +1,16 @@
+[package]
+name = "playbooks-builder"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+feno-protocol = { path = "../../../feno-agent/crates/feno-protocol" }
+hex = "0.4"
+jsonschema = { version = "0.18", default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+toml = "0.8"
+zstd = "0.13"

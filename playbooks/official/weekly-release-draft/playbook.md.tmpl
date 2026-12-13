@@ -1,0 +1,63 @@
++++
+[blueprint]
+slug = "weekly-release-draft"
+name = "Weekly Friday Release Notes Draft"
+version = "0.1.0"
+category = "release"
+description = "Digest commits since the latest SemVer tag every Friday and draft verified Markdown release notes."
+required_plugins = []
+recommended_skills = ["release-notes-curator"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.timezone]
+type = "timezone"
+default = "America/New_York"
+description = "IANA timezone for Friday 16:00 schedule."
+
+[blueprint.vars.target_branch]
+type = "string"
+default = "main"
+description = "Branch ref to summarize."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "discord:123456789012345678"
+description = "ChatOps channel receiving the weekly release draft."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Weekly Release Notes Draft ([[ target_branch ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "cron"
+expr = "0 16 * * FRI"
+tz = "[[ timezone ]]"
+misfire = { policy = "fire_once_within", window_ms = 43200000 }
+
+[execution]
+concurrency = "forbid"
+max_steps = 12
+preload_skills = ["release-notes-curator"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "git.history",
+  "git.diff",
+  "shell.exec",
+  "skills.read_reference",
+  "routines.set_cursor"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Prepare the weekly release notes draft for `[[ target_branch ]]` at `{{ now_iso }}` (previous cursor: `{{ routine.cursor }}`).
+
+1. Run `/run/feno/skills/release-notes-curator/scripts/git-range-digest.sh "" "[[ target_branch ]]"` inside `feno-croft`.
+2. If zero non-chore commits landed since `{{ routine.cursor }}`, stay quiet and exit cleanly without nagging `[[ notify_channel ]]`.
+3. Inspect diffs for any `BREAKING` or terse commits, advance `routines.set_cursor` to `HEAD`, and post ready-to-publish Markdown release notes with upgrade notes for `[[ notify_channel ]]`.

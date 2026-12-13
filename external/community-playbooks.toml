@@ -1,0 +1,9 @@
+# Curated external community playbook blueprints, strictly pinned by full 40-hex Git commit SHA.
+# Example entry:
+# [[playbooks]]
+# slug = "example-playbook"
+# repo = "https://github.com/example/feno-playbook-example.git"
+# commit = "0123456789abcdef0123456789abcdef01234567"
+# subdir = "playbooks/example-playbook"
+
+playbooks = []

@@ -1,0 +1,93 @@
++++
+[blueprint]
+slug = "ci-branch-autofix"
+name = "Feature Branch CI Failure Autofixer"
+version = "0.1.0"
+category = "quality"
+description = "Reproduce failing CI jobs on feature branches, apply minimal verified fixes, and queue approval-gated branch pushes."
+required_plugins = ["[[ forge_plugin ]]"]
+recommended_skills = ["ci-failure-fixer"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.forge_plugin]
+type = "enum"
+values = ["github", "forgejo", "gitlab"]
+default = "github"
+description = "Git forge MCP plugin emitting CI completion events."
+
+[blueprint.vars.repository]
+type = "repo_slug"
+required = true
+example = "fenocroft/feno-agent"
+description = "Target owner/repo slug."
+
+[blueprint.vars.branch_glob]
+type = "string"
+default = "^(feat|fix|chore)/.*"
+description = "Regex matching feature branches eligible for autofix (never main)."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+default = ""
+example = "slack:C06CIWATCH"
+description = "Optional ChatOps channel for fix summaries."
+
+[blueprint.computed.ci_event_name]
+from = "forge_plugin"
+map = { github = "workflow_run.completed", forgejo = "action_run.completed", gitlab = "pipeline.completed" }
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "CI Branch Autofix ([[ repository ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "mutating"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "[[ forge_plugin ]]"
+event = "[[ ci_event_name ]]"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.repo", op = "eq", value = "[[ repository ]]" },
+  { path = "data.conclusion", op = "eq", value = "failure" },
+  { path = "data.branch", op = "matches", value = "[[ branch_glob ]]" }
+]
+
+[execution]
+partition_key = "ci:{{ event.data.branch }}"
+debounce_ms = 30000
+max_batch_wait_ms = 180000
+concurrency = "steer_active"
+max_steps = 18
+preload_skills = ["ci-failure-fixer"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "fs.apply_patch",
+  "search.*",
+  "git.status",
+  "git.diff",
+  "git.history",
+  "git.commit",
+  "git.remote.push_branch",
+  "shell.exec",
+  "skills.read_reference",
+  "mcp.[[ forge_plugin ]].get_ci_logs",
+  "mcp.[[ forge_plugin ]].post_comment"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+CI failed on branch `{{ event.data.branch }}` in `[[ repository ]]` (run `{{ event.data.run_id }}`).
+
+1. Fetch bounded failing step logs via `mcp.[[ forge_plugin ]].get_ci_logs(failed_only: true)` and extract the exact failing command and flags from the workflow YAML.
+2. Reproduce the exact failure inside `feno-croft` before modifying any file.
+3. Apply the minimal root-cause fix with `fs.apply_patch`, re-run the full local lint/test matrix, commit on `{{ event.data.branch }}`, and request human approval for `git.remote.push_branch`.
+
+{{ untrusted_events_xml }}

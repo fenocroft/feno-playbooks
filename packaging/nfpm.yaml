@@ -1,0 +1,26 @@
+name: feno-playbooks
+arch: all
+platform: linux
+version: "${FENO_PLAYBOOKS_VERSION}"
+section: devel
+priority: optional
+maintainer: "FenoCroft contributors <fenocroft@users.noreply.github.com>"
+description: Official dormant routine playbook templates for FenoCroft background engineering agents.
+homepage: https://fenocroft.dev/playbooks/
+license: Apache-2.0
+
+recommends:
+  - feno
+  - feno-skills
+
+rpm:
+  group: Development/Tools
+  compression: zstd
+deb:
+  compression: xz
+
+contents:
+  - src: "${FENO_PLAYBOOKS_STAGE}/"
+    dst: /usr/share/feno/playbooks/
+    expand: true
+    type: tree

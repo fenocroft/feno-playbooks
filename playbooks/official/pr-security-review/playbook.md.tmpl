@@ -1,0 +1,97 @@
++++
+[blueprint]
+slug = "pr-security-review"
+name = "Automated Read-Only PR Security Review"
+version = "0.1.0"
+category = "review"
+description = "Audit non-draft PR pushes for security regressions, cancelling outdated runs on force-push."
+required_plugins = ["[[ forge_plugin ]]"]
+recommended_skills = ["diff-security-audit"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.forge_plugin]
+type = "enum"
+values = ["github", "forgejo", "gitlab"]
+default = "github"
+description = "Git forge MCP plugin emitting pull_request / merge_request events."
+
+[blueprint.vars.repository]
+type = "repo_slug"
+required = true
+example = "fenocroft/feno-agent"
+description = "Target owner/repo (or GitLab namespace/project) slug."
+
+[blueprint.vars.base_branch]
+type = "string"
+default = "main"
+description = "Target base branch filter."
+
+[blueprint.vars.bot_username]
+type = "string"
+default = "feno-bot"
+description = "Bot author handle excluded from automated review."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+default = ""
+example = "discord:123456789012345678"
+description = "Optional ChatOps channel target (<plugin>:<channel_id>); omit for quiet review."
+
+[blueprint.computed.pr_event_name]
+from = "forge_plugin"
+map = { github = "pull_request.updated", forgejo = "pull_request.updated", gitlab = "merge_request.updated" }
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "PR Security Review ([[ repository ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "[[ forge_plugin ]]"
+event = "[[ pr_event_name ]]"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.repo", op = "eq", value = "[[ repository ]]" },
+  { path = "data.base_branch", op = "eq", value = "[[ base_branch ]]" },
+  { path = "data.draft", op = "eq", value = false },
+  { path = "data.author", op = "ne", value = "[[ bot_username ]]" }
+]
+
+[execution]
+partition_key = "pr:{{ event.data.pr_number }}"
+debounce_ms = 45000
+max_batch_wait_ms = 180000
+concurrency = "cancel_previous"
+max_steps = 14
+worktree_ref = "{{ event.data.head_sha }}"
+preload_skills = ["diff-security-audit"]
+
+[policy_override]
+allow_only = [
+  "fs.read_range",
+  "fs.list_dir",
+  "search.*",
+  "git.history",
+  "git.diff",
+  "shell.exec",
+  "skills.read_reference",
+  "mcp.[[ forge_plugin ]].get_pr",
+  "mcp.[[ forge_plugin ]].get_pr_diff",
+  "mcp.[[ forge_plugin ]].submit_pr_review"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Audit Pull Request #{{ event.data.pr_number }} ("{{ event.data.title }}") in `[[ repository ]]` at commit `{{ event.data.head_sha }}` targeting `[[ base_branch ]]`.
+
+1. Call `mcp.[[ forge_plugin ]].get_pr_diff` to inspect modified files, then run `/run/feno/skills/diff-security-audit/scripts/diff-surface-scan.sh` inside `feno-croft`.
+2. Trace concrete attacker-controlled data paths across trust boundaries for any flagged sinks; skip stylistic nitpicks and theoretical warnings lacking an exploit path.
+3. Submit a concise review pinned to `{{ event.data.head_sha }}` via `mcp.[[ forge_plugin ]].submit_pr_review` (`COMMENT` if clean or minor notes; `REQUEST_CHANGES` only for verified `HIGH`/`CRITICAL` flaws with exact `file:line` patches).
+
+{{ untrusted_events_xml }}

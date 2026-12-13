@@ -1,0 +1,71 @@
++++
+[blueprint]
+slug = "container-crashloop-doctor"
+name = "Container Crashloop & Unhealthy Doctor"
+version = "0.1.0"
+category = "ops"
+description = "Inspect died or unhealthy Podman/Docker containers across OOMs, SELinux labels, UID maps, and logs."
+required_plugins = ["containers"]
+recommended_skills = ["container-health-triage"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.container_glob]
+type = "string"
+default = "*"
+description = "Container name pattern to monitor."
+
+[blueprint.vars.allow_restart_proposal]
+type = "boolean"
+default = false
+description = "Whether to queue approval-gated restart_container for transient blips."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "ntfy:homelab-ops"
+description = "Notification channel receiving container diagnostics."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Container Crashloop Doctor"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "containers"
+event = "container.died"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "containers"
+event = "container.unhealthy"
+
+[execution]
+partition_key = "ctr:{{ event.data.name }}"
+debounce_ms = 45000
+max_batch_wait_ms = 180000
+concurrency = "forbid"
+max_steps = 10
+preload_skills = ["container-health-triage"]
+
+[policy_override]
+allow_only = [
+  "skills.read_reference",
+  "mcp.containers.inspect_container",
+  "mcp.containers.container_logs",
+  "mcp.containers.restart_container"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Triage container `{{ event.data.name }}` (pattern `[[ container_glob ]]`).
+
+1. Call `mcp.containers.inspect_container` and `mcp.containers.container_logs(stderr_only: false, tail_lines: 200)`.
+2. Match exit code (`137`, `126`, `127`), `OOMKilled`, mount permissions, SELinux `:z`/`:Z`, and healthcheck failures against `podman-docker-pitfalls.md`.
+3. Post actionable Compose/Quadlet/Containerfile remediation to `[[ notify_channel ]]`.
+4. Only queue an approval-gated `mcp.containers.restart_container` if `allow_restart_proposal` is `[[ allow_restart_proposal ]]` (`true`) and logs confirm a transient upstream blip.
+
+{{ untrusted_events_xml }}

@@ -1,0 +1,84 @@
++++
+[blueprint]
+slug = "systemd-failure-responder"
+name = "Systemd Failure & OOM Responder"
+version = "0.1.0"
+category = "ops"
+description = "Inspect failed systemd units and kernel OOM kills via journal logs and host pressure before proposing any restart."
+required_plugins = ["systemd"]
+recommended_skills = ["systemd-unit-doctor"]
+author = "Fenocroft Maintainers"
+license = "Apache-2.0 OR MIT"
+
+[blueprint.vars.scope]
+type = "enum"
+values = ["system", "user"]
+default = "system"
+description = "Target systemd manager scope."
+
+[blueprint.vars.unit_glob]
+type = "string"
+default = "*.service"
+description = "Unit name filter pattern."
+
+[blueprint.vars.allow_restart_proposal]
+type = "boolean"
+default = false
+description = "Whether to queue approval-gated restart_unit for confirmed transient failures."
+
+[blueprint.vars.notify_channel]
+type = "channel"
+required = true
+example = "ntfy:homelab-ops"
+description = "Notification channel receiving systemd incident diagnostics."
+
+# --- WP-10 Routine Fields ---
+id = "[[ instance_id ]]"
+name = "Systemd Failure Responder ([[ scope ]])"
+agent_id = "[[ agent_id ]]"
+enabled = [[ enabled ]]
+mode = "readonly"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "systemd"
+event = "unit.failed"
+
+[[triggers]]
+kind = "mcp_event"
+plugin = "systemd"
+event = "kernel.oom_kill"
+
+[filter]
+triage = "skip"
+predicates = [
+  { path = "data.scope", op = "eq", value = "[[ scope ]]" }
+]
+
+[execution]
+partition_key = "unit:{{ event.data.unit }}"
+debounce_ms = 30000
+max_batch_wait_ms = 120000
+concurrency = "forbid"
+max_steps = 10
+preload_skills = ["systemd-unit-doctor"]
+
+[policy_override]
+allow_only = [
+  "skills.read_reference",
+  "mcp.systemd.unit_status",
+  "mcp.systemd.host_pressure",
+  "mcp.systemd.query_journal",
+  "mcp.systemd.restart_unit"
+]
+notify_channels = [[ notify_channels_array ]]
++++
+
+Diagnose systemd failure for unit `{{ event.data.unit }}` (scope `[[ scope ]]`, filter `[[ unit_glob ]]`).
+
+1. Call `mcp.systemd.unit_status`, `mcp.systemd.host_pressure`, and `mcp.systemd.query_journal` (last 150 lines).
+2. Classify the exit code (`200/CHDIR`, `203/EXEC`, `226/NAMESPACE`, `137`/OOM, `143`/timeout) using `systemd-exit-codes.md`.
+3. Report root cause and concrete unit-file/resource remediation to `[[ notify_channel ]]`.
+4. Only request approval-gated `mcp.systemd.restart_unit` if `allow_restart_proposal` is `[[ allow_restart_proposal ]]` (`true`) AND logs confirm a transient crash rather than OOM or `203/EXEC`.
+
+{{ untrusted_events_xml }}
