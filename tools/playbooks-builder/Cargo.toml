@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-feno-protocol = { version = "=0.2.0", path = "../../../feno-agent/crates/feno-protocol" }
+feno-protocol = { version = "=0.3.0", path = "../../../feno-agent/crates/feno-protocol" }
 hex = "0.4"
 jsonschema = { version = "0.18", default-features = false }
 regex = "1"
