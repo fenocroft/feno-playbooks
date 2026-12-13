@@ -87,10 +87,10 @@ on Linux (or under `daemon.routines_dir` if configured).
 ## Validation & Deterministic Build
 
 The builder uses the released routine parser and renderer. Clone feno-agent
-v0.2.0 beside this checkout, if it isn't already there:
+v0.3.0 beside this checkout, if it isn't already there:
 
 ```sh
-git clone --depth 1 --branch v0.2.0 https://github.com/fenocroft/feno-agent.git ../feno-agent
+git clone --depth 1 --branch v0.3.0 https://github.com/fenocroft/feno-agent.git ../feno-agent
 ```
 
 The builder checks official blueprints against the [schema](schema/blueprint.schema.json)
