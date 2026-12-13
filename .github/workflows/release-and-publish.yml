@@ -13,46 +13,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Checkout feno-agent for feno-protocol validation
         run: |
-          git clone --config protocol.version=2 --depth 1 --branch main \
+          git clone --config protocol.version=2 --depth 1 --branch v0.2.0 \
             https://github.com/fenocroft/feno-agent.git ../feno-agent
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache: false
-      - name: Install tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y zstd
-          GOTOOLCHAIN=go1.25.0+auto go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.43.4
       - run: cargo test --locked --workspace
-      - name: Build playbooks index and packages
+      - name: Build playbooks index and archives
         run: |
           PLAYBOOKS_GENERATED_AT=$(git log -1 --format=%cI) cargo run --locked -p playbooks-builder -- build
-      - name: Package dormant noarch .deb and .rpm
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="${TAG#v}"
-          stage="$RUNNER_TEMP/feno-playbooks-stage"
-          mkdir -p "$stage" dist/release
-          cp -a playbooks/official/. "$stage/"
-          find "$stage" -type f -exec chmod 0644 {} +
-          export FENO_PLAYBOOKS_VERSION="$version"
-          export FENO_PLAYBOOKS_STAGE="$stage"
-          nfpm package --config packaging/nfpm.yaml --packager deb --target "dist/release/feno-playbooks_${version}_all.deb"
-          nfpm package --config packaging/nfpm.yaml --packager rpm --target "dist/release/feno-playbooks-${version}-1.noarch.rpm"
-          (cd dist/release && sha256sum -- * > SHA256SUMS)
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          (cd dist && sha256sum index.json && cd packages && sha256sum -- *.tar.zst) > "$RUNNER_TEMP/SHA256SUMS"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
-            dist/release/* dist/index.json dist/packages/*.tar.zst
+            "$RUNNER_TEMP/SHA256SUMS" dist/index.json dist/packages/*.tar.zst
       - name: Notify website
         env:
           GH_TOKEN: ${{ secrets.FENOCROFT_PAGES_DISPATCH_TOKEN }}
